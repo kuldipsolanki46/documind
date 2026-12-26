@@ -79,6 +79,11 @@ def make_messages(question, hits):
         {"role": "user", "content": f"Excerpts:\n{context}\n\nQuestion: {question}"}
     ]
 
+class ModelAPIError(RuntimeError):
+    def __init__(self, message, retryable=False):
+        super().__init__(message)
+        self.retryable = retryable
+
 def generate_answer(question, hits, api_key, model):
     """OpenRouter's OpenAI-compatible chat-completions protocol."""
     payload = json.dumps({
@@ -99,9 +104,14 @@ def generate_answer(question, hits, api_key, model):
             raise ValueError("Model returned no text")
         return answer
     except urllib.error.HTTPError as exc:
-        raise RuntimeError(f"Model API returned HTTP {exc.code}. Check key, model and credits.") from exc
+        raise ModelAPIError(
+            f"Model provider returned HTTP {exc.code}.",
+            retryable=exc.code in {408, 429, 500, 502, 503, 504}
+            and (not exc.headers or
+                 str(exc.headers.get("X-Should-Retry", "")).lower() != "false")
+        ) from exc
     except (urllib.error.URLError, TimeoutError) as exc:
-        raise RuntimeError("Could not reach the model API. Try again.") from exc
+        raise ModelAPIError("Could not reach the model provider.", retryable=True) from exc
     except (KeyError, IndexError, TypeError, ValueError) as exc:
         raise RuntimeError("Unexpected model API response.") from exc
 

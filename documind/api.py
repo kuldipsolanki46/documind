@@ -9,7 +9,7 @@ from typing import Literal
 from starlette.concurrency import run_in_threadpool
 from .embeddings import get_embedder
 from .store import Store, MAX_BYTES
-from .rag import Chunk, generate_answer, invalid_citations
+from .rag import Chunk, generate_answer, invalid_citations, ModelAPIError
 
 class Query(BaseModel):
     question: str = Field(min_length=1, max_length=2000)
@@ -65,16 +65,42 @@ def create_app(store=None):
     def ask(request: Request, q: Query):
         hits = checked(request,q)
         if not hits:
-            return {"answer":"No matching evidence.","hits":[],"invalid_citations":[]}
-        key, model = os.getenv("OPENROUTER_API_KEY"), os.getenv("OPENROUTER_MODEL")
+            return {"answer":"No matching evidence.","hits":[],"invalid_citations":[],
+                    "generation_status":"no_evidence"}
+        key = os.getenv("OPENROUTER_API_KEY")
+        model = os.getenv("OPENROUTER_MODEL")
+        fallback = os.getenv("OPENROUTER_FALLBACK_MODEL")
+
+        def degraded(warning):
+            return {"answer": None, "hits": hits,
+                    "invalid_citations": [],
+                    "generation_status": "unavailable",
+                    "warning": warning}
+
         if not key or not model:
-            raise HTTPException(503,"Configure OPENROUTER_API_KEY and OPENROUTER_MODEL, or use Search.")
-        evidence=[(Chunk(h["filename"],h["page"],h["text"]),h["cosine"] or 0) for h in hits]
+            return degraded("AI is not configured. Showing retrieved evidence.")
+
+        evidence = [(Chunk(h["filename"], h["page"], h["text"]),
+                     h["cosine"] or 0) for h in hits]
+
+        used_fallback = False
         try:
-            answer=generate_answer(q.question,evidence,key,model)
-        except RuntimeError as exc:
-            raise HTTPException(502,str(exc)) from exc
-        return {"answer":answer,"hits":hits,"invalid_citations":invalid_citations(answer,len(hits))}
+            answer = generate_answer(q.question, evidence, key, model)
+        except ModelAPIError as exc:
+            if not exc.retryable or not fallback or fallback == model:
+                return degraded(f"{exc} Showing retrieved evidence.")
+            try:
+                answer = generate_answer(q.question, evidence, key, fallback)
+                used_fallback = True
+            except RuntimeError:
+                return degraded("Both AI models unavailable. Showing retrieved evidence.")
+        except RuntimeError:
+            return degraded("AI response unavailable. Showing retrieved evidence.")
+
+        return {"answer": answer, "hits": hits,
+                "invalid_citations": invalid_citations(answer, len(hits)),
+                "generation_status": "fallback" if used_fallback else "generated",
+                "model_route": fallback if used_fallback else model}
 
     app.mount("/", StaticFiles(directory=Path(__file__).resolve().parents[1]/"static",html=True),name="ui")
     return app
