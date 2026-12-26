@@ -5,7 +5,7 @@ import json
 import urllib.request
 import urllib.error
 import numpy as np
-import fitz
+import pymupdf as fitz
 
 @dataclass(frozen=True)
 class Chunk:
@@ -84,7 +84,12 @@ class ModelAPIError(RuntimeError):
         super().__init__(message)
         self.retryable = retryable
 
-def generate_answer(question, hits, api_key, model):
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # Never forward a visitor's Authorization header to a redirect target.
+        return None
+
+def generate_answer(question, hits, api_key, model, *, public=False):
     """OpenRouter's OpenAI-compatible chat-completions protocol."""
     payload = json.dumps({
         "model": model, "messages": make_messages(question, hits),
@@ -97,8 +102,15 @@ def generate_answer(question, hits, api_key, model):
         method="POST",
     )
     try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            result = json.load(response)
+        if public:
+            with urllib.request.build_opener(NoRedirect()).open(request, timeout=25) as response:
+                raw = response.read(256 * 1024 + 1)
+                if len(raw) > 256 * 1024:
+                    raise ValueError("Model response exceeds limit")
+                result = json.loads(raw)
+        else:
+            with urllib.request.urlopen(request, timeout=60) as response:
+                result = json.load(response)
         answer = result["choices"][0]["message"]["content"]
         if not isinstance(answer, str) or not answer.strip():
             raise ValueError("Model returned no text")

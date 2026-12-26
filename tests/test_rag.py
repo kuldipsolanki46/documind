@@ -2,7 +2,7 @@ import unittest
 from unittest.mock import patch
 import io
 import json
-import fitz
+import pymupdf as fitz
 from documind.rag import Chunk, VectorIndex, split_text, read_pdf, make_messages, invalid_citations, generate_answer
 
 def toy_embed(texts):

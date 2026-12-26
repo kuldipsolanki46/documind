@@ -49,7 +49,7 @@ class Store:
             return [dict(r) for r in db.execute(
                 "SELECT id,filename,chunk_count,created_at FROM documents ORDER BY id DESC")]
 
-    def ingest(self, filename, data):
+    def ingest(self, filename, data, *, chunk_reader=read_pdf, max_corpus=MAX_CORPUS, max_documents=None):
         if not data or len(data) > MAX_BYTES:
             raise ValueError("PDF must be nonempty and at most 20 MiB.")
         if not data.startswith(b"%PDF-"):
@@ -60,7 +60,9 @@ class Store:
             if old:
                 return dict(old) | {"duplicate": True}
         try:
-            chunks = read_pdf(filename, data)
+            chunks = chunk_reader(filename, data)
+        except ValueError:
+            raise
         except Exception as exc:
             raise ValueError("Cannot read this PDF. Check encryption or corruption.") from exc
         if not chunks or len(chunks) > MAX_CHUNKS:
@@ -73,8 +75,10 @@ class Store:
             old = db.execute("SELECT id,filename,chunk_count FROM documents WHERE sha256=?", (digest,)).fetchone()
             if old:
                 return dict(old) | {"duplicate": True}
-            if db.execute("SELECT count(*) FROM chunks").fetchone()[0] + len(chunks) > MAX_CORPUS:
+            if db.execute("SELECT count(*) FROM chunks").fetchone()[0] + len(chunks) > max_corpus:
                 raise ValueError("Corpus limit reached. Delete some documents.")
+            if max_documents is not None and db.execute("SELECT count(*) FROM documents").fetchone()[0] >= max_documents:
+                raise ValueError("Document limit reached. Delete a document first.")
             docid = db.execute("INSERT INTO documents(filename,sha256,chunk_count) VALUES(?,?,?)",
                                (filename, digest, len(chunks))).lastrowid
             for c, vector in zip(chunks, vecs):
