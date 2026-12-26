@@ -1,0 +1,9 @@
+.venv/
+__pycache__/
+*.pyc
+data/
+.env
+.pytest_cache/
+
+# Personal study materials
+STUDY_GUIDE.md
