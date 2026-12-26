@@ -1,9 +1,13 @@
-"""Local-only FastAPI interface. No authentication; do not expose publicly."""
+"""Local application and restricted read-only public demo."""
 import os
+import tempfile
+import time
+from collections import deque
 from pathlib import Path
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, UploadFile, File, HTTPException, Request
 from fastapi.staticfiles import StaticFiles
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from typing import Literal
 from starlette.concurrency import run_in_threadpool
@@ -17,14 +21,63 @@ class Query(BaseModel):
     mode: Literal["dense","keyword","hybrid"] = "hybrid"
     document_ids: list[int] | None = Field(default=None, max_length=100)
 
-def create_app(store=None):
+def create_app(store=None, public_demo=None):
+    demo = os.getenv("DOCUMIND_PUBLIC_DEMO", "0") == "1" if public_demo is None else public_demo
+    if demo and store is not None:
+        raise ValueError("Public demo must use its isolated sample database.")
+
     @asynccontextmanager
     async def lifespan(app):
-        app.state.store = store if store is not None else Store(
-            os.getenv("DOCUMIND_DB", "data/documind.db"),
-            get_embedder(os.getenv("DOCUMIND_EMBEDDING", "hash")))
-        yield
-    app = FastAPI(title="DocuMind", version="2.0", lifespan=lifespan)
+        if demo:
+            # Never open the configured private database in public mode.
+            with tempfile.TemporaryDirectory(prefix="documind-demo-") as folder:
+                app.state.store = Store(Path(folder) / "demo.db",
+                    get_embedder(os.getenv("DOCUMIND_EMBEDDING", "hash")))
+                sample = Path(__file__).resolve().parents[1] / "sample/os_notes.pdf"
+                app.state.store.ingest(sample.name, sample.read_bytes())
+                yield
+        else:
+            app.state.store = store if store is not None else Store(
+                os.getenv("DOCUMIND_DB", "data/documind.db"),
+                get_embedder(os.getenv("DOCUMIND_EMBEDDING", "hash")))
+            yield
+    app = FastAPI(title="DocuMind", version="2.1", lifespan=lifespan,
+                  docs_url=None if demo else "/docs",
+                  redoc_url=None if demo else "/redoc",
+                  openapi_url=None if demo else "/openapi.json")
+    requests = deque()
+
+    @app.middleware("http")
+    async def demo_guard(request: Request, call_next):
+        if demo:
+            method, path = request.method, request.url.path
+            if method not in {"GET", "HEAD"} and not (
+                method == "POST" and path in {"/api/search", "/api/ask"}
+            ):
+                return JSONResponse({"detail": "Public demo library is read-only."}, status_code=403)
+            if method == "POST":
+                try:
+                    size = int(request.headers.get("content-length", "-1"))
+                except ValueError:
+                    size = -1
+                if not 0 <= size <= 16_384:
+                    return JSONResponse({"detail": "Query body must be at most 16 KiB with Content-Length."}, status_code=413)
+                now = time.monotonic()
+                while requests and requests[0] <= now - 60:
+                    requests.popleft()
+                if len(requests) >= 60:
+                    return JSONResponse({"detail": "Demo busy. Try again in a minute."}, status_code=429,
+                                        headers={"Retry-After": "60"})
+                requests.append(now)
+        response = await call_next(request)
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        if demo:
+            response.headers["Content-Security-Policy"] = (
+                "default-src 'self'; script-src 'self'; style-src 'self'; "
+                "object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+            )
+            response.headers["Cache-Control"] = "no-store"
+        return response
 
     def checked(request, q):
         try:
@@ -34,7 +87,8 @@ def create_app(store=None):
 
     @app.get("/api/health")
     def health(request: Request):
-        return {"status":"ok","embedding":request.app.state.store.embed.name}
+        return {"status":"ok","embedding":request.app.state.store.embed.name, "public_demo":demo,
+                "ai_enabled":not demo and bool(os.getenv("OPENROUTER_API_KEY") and os.getenv("OPENROUTER_MODEL"))}
 
     @app.get("/api/documents")
     def list_docs(request: Request):
@@ -77,6 +131,8 @@ def create_app(store=None):
                     "generation_status": "unavailable",
                     "warning": warning}
 
+        if demo:
+            return degraded("Public demo: AI generation is disabled. Showing retrieved evidence.")
         if not key or not model:
             return degraded("AI is not configured. Showing retrieved evidence.")
 

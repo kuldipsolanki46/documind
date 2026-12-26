@@ -6,6 +6,7 @@ services:
         SEMANTIC: ${SEMANTIC:-0}
     environment:
       DOCUMIND_DB: /app/data/documind.db
+      DOCUMIND_PUBLIC_DEMO: ${DOCUMIND_PUBLIC_DEMO:-0}
       DOCUMIND_EMBEDDING: ${DOCUMIND_EMBEDDING:-hash}
       OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
       OPENROUTER_MODEL: ${OPENROUTER_MODEL:-}
