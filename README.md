@@ -113,6 +113,5 @@ For interview preparation, add several PDFs and write your own labelled question
 - Top-k ranking does not ensure relevance. Citation checks detect invalid numeric references only, not unsupported claims. Prompt injection and hallucinations are still possible. No claims of guaranteed factuality.
 - This adapted learning scaffold was AI-assisted: understand, run, modify and evaluate it yourself before claiming it as a resume project.
 
-See STUDY_GUIDE.md for a concise code walkthrough.
 
 Verification note: the frontend JavaScript passed Node syntax checking and the API test confirms the HTML route is served. A full browser smoke test could not be completed because the review environment lacks a working Chromium binary.
