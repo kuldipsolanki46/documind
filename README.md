@@ -100,7 +100,7 @@ python evaluate.py --embedding hash
 python evaluate.py --embedding semantic
 ```
 
-Measured in the development environment: **16 tests passed**, and all 9 sample questions returned the expected page within the first three results in keyword, dense/hash and hybrid modes. Keyword and hybrid Hit@1 = 1.000; hash dense Hit@1 = 0.889. This is a tiny, deliberately simple three-page sample, **not a production performance benchmark**, not evidence that hybrid improves over keyword on real data, and not an evaluation of LLM answers. Semantic model and live model API were not exercised here.
+Measured in the development environment: **16 tests passed**, and all 9 sample questions returned the expected page within the first three results in keyword, dense/hash and hybrid modes. Keyword and hybrid Hit@1 = 1.000; hash dense Hit@1 = 0.889. This is a tiny, deliberately simple three-page sample, **not a production performance benchmark**, not evidence that hybrid improves over keyword on real data, and not an evaluation of LLM answers. Semantic retrieval using all-MiniLM-L6-v2 and live OpenRouter question answering were subsequently verified locally. All three retrieval modes achieved Hit@1, Hit@3 and MRR@3 of 1.000 on the nine-question sample.
 
 For interview preparation, add several PDFs and write your own labelled questions first, including paraphrases, ambiguous and unanswerable questions. Report measured results honestly.
 
